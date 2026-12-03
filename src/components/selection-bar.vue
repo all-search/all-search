@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref, unref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { getAsRoot } from '../util'
+import { placeToolbar, countBlockedPoints, type Rect } from '../util/toolbarPosition'
 import { openUrl, otherOpenMode, type OpenMode } from '../util/openUrl'
 import { selection } from './selection'
 import { selectionOpenMode } from './useOpenMode'
@@ -24,8 +25,9 @@ const styleObj = reactive({
   left: 0
 })
 
+/** top / left 是工具栏自己的左上角，相对它的包含块（起点怎么算见 positioningBase） */
 const style = computed(() => ({
-  top: `${styleObj.top - 20}px`,
+  top: `${styleObj.top}px`,
   left: `${styleObj.left}px`
 }))
 
@@ -102,25 +104,38 @@ function positioningBase(): { left: number; top: number } {
 let selectStart = false
 let lastRect: DOMRect | null = null
 
+function toRect (rect: DOMRect): Rect {
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+}
+
 function changeVisible(val: boolean) {
   visible.value = val
   nextTick(() => {
-    if (!val) {
+    if (!visible.value) {
       return
     }
     const toolbarEleValue = unref(toolbarEle)
-    if (!toolbarEleValue) {
+    if (!toolbarEleValue || !lastRect) {
       return
     }
-    const toolbarClientRect = toolbarEleValue.getBoundingClientRect()
-    const height = toolbarClientRect.bottom - toolbarClientRect.top
-    if (lastRect) {
-      const { right, left, top } = lastRect
-      // 取整：半像素定位会让工具栏整体发虚
-      const base = positioningBase()
-      styleObj.top = Math.round(top - height - base.top)
-      styleObj.left = Math.round(left + ((right - left) / 2) - (toolbarClientRect.width / 2) - base.left)
+    const { width, height } = toolbarEleValue.getBoundingClientRect()
+    if (!width || !height) {
+      return
     }
+    const selection = toRect(lastRect)
+    // 默认贴着选区上方；那一块底下是可点击的东西就换一个位置。
+    // 以前固定放上方：YouTube 的标题紧挨着播放器，选一下标题，工具栏正好盖住播放 / 暂停按钮，
+    // 在那儿按下鼠标点到的是工具栏
+    const { rect } = placeToolbar(
+      selection,
+      { width, height },
+      { width: window.innerWidth, height: window.innerHeight },
+      countBlockedPoints
+    )
+    // 取整：半像素定位会让工具栏整体发虚
+    const base = positioningBase()
+    styleObj.left = Math.round(rect.left - base.left)
+    styleObj.top = Math.round(rect.top - base.top)
   })
 }
 
