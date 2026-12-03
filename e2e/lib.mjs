@@ -190,6 +190,97 @@ export function measure (page) {
   })
 }
 
+/**
+ * 宿主自己的盒子，以及页面上哪些点被它接住了鼠标、看上去却没有全搜的界面（「看不见的挡板」）。
+ *
+ * 影子树里的 :host 规则只有真实浏览器算得出来，jsdom 验不了。
+ * issue #96：居左 / 居右的隐藏规则被编译成 `:host(.as-host-vertical).as-host-hide`，永远匹配不上，
+ * 每个页面最左边都留着一块 90px 宽、全屏高的透明盒子，站点左侧的导航、YouTube 的播放 / 暂停按钮都点不到。
+ *
+ * 量的时候别让分类浮层、划词工具栏开着：影子树里那个点上是 html / body（没有界面）才算挡板。
+ */
+export function measureHostBox (page) {
+  return page.evaluate(() => {
+    const host = document.querySelector('all-search-ui')
+    const sr = host && host.shadowRoot
+    const bar = sr && sr.querySelector('.as-container')
+    const barShown = !!bar && getComputedStyle(bar).display !== 'none'
+    const box = (el) => {
+      const b = el.getBoundingClientRect()
+      return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) }
+    }
+    const barBox = barShown ? bar.getBoundingClientRect() : null
+    const hidden = []
+    if (host) {
+      for (let x = 5; x < innerWidth; x += 20) {
+        for (let y = 40; y < innerHeight; y += 40) {
+          if (document.elementsFromPoint(x, y)[0] !== host) continue
+          const onBar = !!barBox && x >= barBox.left && x <= barBox.right && y >= barBox.top && y <= barBox.bottom
+          if (onBar) continue
+          const inner = sr ? sr.elementFromPoint(x, y) : null
+          // 那个点上影子树里什么都没有时，elementFromPoint 返回的是宿主自己
+          const hasUi = !!inner && inner !== host && !inner.matches('html, body, head') && !inner.closest('head')
+          if (!hasUi) hidden.push([x, y])
+        }
+      }
+    }
+    return {
+      hostClass: host ? host.className : null,
+      host: host ? box(host) : null,
+      bar: barShown ? box(bar) : null,
+      hidden
+    }
+  })
+}
+
+/**
+ * 选中 main p 里的一段文字，让划词工具栏出现（工具栏靠 window 上的 selectstart / mouseup），
+ * 返回选区和工具栏在视口里的位置；工具栏没显示时 toolbar 为 null
+ */
+export async function selectTextIn (page, start = 500, length = 10) {
+  const selection = await page.evaluate(({ start, length }) => {
+    const node = document.querySelector('main p').firstChild
+    const range = document.createRange()
+    range.setStart(node, start)
+    range.setEnd(node, start + length)
+    const current = getSelection()
+    current.removeAllRanges()
+    current.addRange(range)
+    document.dispatchEvent(new Event('selectstart'))
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    const r = range.getBoundingClientRect()
+    return {
+      x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+      viewport: { w: innerWidth, h: innerHeight }
+    }
+  }, { start, length })
+  await page.waitForTimeout(400)
+  const toolbar = await page.evaluate(() => {
+    const bar = document.querySelector('all-search-ui')?.shadowRoot?.querySelector('.bar-container')
+    if (!bar || getComputedStyle(bar).display === 'none') return null
+    const r = bar.getBoundingClientRect()
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }
+  })
+  return { selection, toolbar }
+}
+
+/**
+ * 划词工具栏是不是紧挨着选区、完整地在视口里。
+ * fixture 里选区上方是正文（没有可点击的东西），工具栏应该在选区上方 20px、水平居中。
+ *
+ * 工具栏是 absolute，包含块是宿主：宿主在文档末尾（居底）或贴边固定（居左 / 居右，隐藏后宽度 0）时，
+ * 直接拿文档坐标当 left / top 会让它跑到视口外面（issue #96 修复居右时带出来的回归，以及居底、纵向布局滚动后的老问题）
+ */
+export function toolbarNearSelection ({ selection, toolbar }) {
+  if (!toolbar) return { ok: false, why: '工具栏没显示' }
+  const { w: vw, h: vh } = selection.viewport
+  const inViewport = toolbar.x >= 0 && toolbar.y >= 0 && toolbar.x + toolbar.w <= vw && toolbar.y + toolbar.h <= vh
+  const wantX = Math.min(Math.max(selection.x + selection.w / 2 - toolbar.w / 2, 4), vw - toolbar.w - 4)
+  const dx = toolbar.x - wantX
+  const dy = toolbar.y - (selection.y - 20 - toolbar.h)
+  return { ok: inViewport && Math.abs(dx) <= 2 && Math.abs(dy) <= 2, why: `偏移 dx=${dx} dy=${dy}${inViewport ? '' : '，跑出视口'}` }
+}
+
 /** 通过设置面板切换布局方向（真实用户路径） */
 export async function switchMode (page, label) {
   await page.locator('.as-setting-btn').filter({ hasText: '设置' }).click()

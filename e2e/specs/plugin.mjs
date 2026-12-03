@@ -1,7 +1,7 @@
 import path from 'node:path'
 import {
   ARTIFACTS, PLUGIN_EXT, FIXTURE_URL,
-  installFixture, launch, waitForMenu, measure,
+  installFixture, launch, waitForMenu, measure, measureHostBox,
   switchMode, hoverCategory, hoverFirstCategory, directionOk, MODE_META
 } from '../lib.mjs'
 
@@ -185,6 +185,21 @@ export async function run ({ headless, report }) {
     // 2. 四种布局下的浮层方向
     for (const mode of ['top', 'bottom', 'left', 'right']) {
       if (mode !== 'top') await switchMode(page, MODE_META[mode].label)
+      // 2.0 宿主自己的盒子不能超出菜单条：否则页面上有一块看不见、但接着鼠标的区域（issue #96）。
+      //     横向布局的宿主是文档流里的占位块，纵向布局是贴边的固定盒子（插件端被 WXT 的重置收成 0×0）
+      await page.mouse.move(700, 450)
+      await page.waitForTimeout(300)
+      const hostBox = await measureHostBox(page)
+      const { host, bar } = hostBox
+      const vertical = mode === 'left' || mode === 'right'
+      const hostHasBox = !!host && host.w > 0 && host.h > 0
+      const coincides = !vertical || !hostHasBox ||
+        (!!bar && Math.abs(host.x - bar.x) <= 1 && Math.abs(host.y - bar.y) <= 1 && host.w <= bar.w && host.h <= bar.h)
+      report.check(
+        `${MODE_META[mode].label} · 宿主盒子没有超出菜单条，页面上没有看不见的挡板`,
+        !!bar && hostBox.hidden.length === 0 && coincides,
+        `host=${JSON.stringify(host)} bar=${JSON.stringify(bar)} 挡住 ${hostBox.hidden.length} 个点${hostBox.hidden.length ? `，如 ${JSON.stringify(hostBox.hidden[0])}` : ''}`
+      )
       await hoverFirstCategory(page)
       const m = await measure(page)
       const p = m.popper
@@ -201,6 +216,23 @@ export async function run ({ headless, report }) {
       await page.screenshot({ path: path.join(ARTIFACTS, `plugin-mode-${mode}.png`) })
       await page.mouse.move(640, 620)
       await page.waitForTimeout(250)
+
+      // 2.01 纵向布局：菜单条不显示时（不匹配任何规则的网址，播放页这类就是）宿主必须收没。
+      //      以前隐藏规则不生效，最左边一直留着一块 90px 宽的透明盒子（issue #96）
+      if (mode === 'left' || mode === 'right') {
+        await page.evaluate(() => history.pushState({}, '', '/other-page'))
+        await page.waitForTimeout(1200)
+        const hiddenBox = await measureHostBox(page)
+        const leftEdgeFree = await page.evaluate(() => document.elementsFromPoint(40, 400)[0] !== document.querySelector('all-search-ui'))
+        report.check(
+          `${MODE_META[mode].label} · 菜单条不显示时宿主收没，页面最左边点得到`,
+          !hiddenBox.bar && hiddenBox.hidden.length === 0 && (hiddenBox.host.w === 0 || hiddenBox.host.h === 0) && leftEdgeFree,
+          `host=${JSON.stringify(hiddenBox.host)} bar=${JSON.stringify(hiddenBox.bar)} 挡住 ${hiddenBox.hidden.length} 个点`
+        )
+        await page.evaluate(() => history.pushState({}, '', '/s?wd=all-search-e2e'))
+        await waitForMenu(page)
+        await page.waitForTimeout(600)
+      }
     }
 
     // 2.1 退出循环时是「居右」：不再有顶部偏移，被下移的 fixed 元素必须还原

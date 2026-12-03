@@ -91,12 +91,31 @@
   }
 }
 
+// 纵向布局：宿主自己是一个贴边的固定盒子，菜单条铺在里面。
+//
+// 贴哪一边必须显式写：fixed 元素的 left / right 是 auto 时停在静态位置（<body> 之前，也就是页面
+// 左上角）。居右时菜单条在右边、宿主盒子却留在左边，就是一块看不见的挡板。
 :host(.as-host-vertical), .as-host-vertical {
+  top: 0;
   height: 100%;
   width: $verticalWidth;
   position: fixed;
   z-index: 99990;
-  &.as-host-hide {
-    width: 0;
-  }
+}
+
+:host(.as-host-vertical.as-host-left), .as-host-vertical.as-host-left {
+  left: 0;
+}
+
+:host(.as-host-vertical.as-host-right), .as-host-vertical.as-host-right {
+  right: 0;
+}
+
+// 隐藏（disabled 站点、收起、全屏）：把盒子收没。
+//
+// 类名必须写在 :host() 里面。嵌套写成 `&.as-host-hide` 会编译成 `:host(.as-host-vertical).as-host-hide`，
+// 永远匹配不上宿主 —— 那样每个页面最左边都留着一块 90px 宽、全屏高的透明盒子挡鼠标，
+// YouTube 的播放 / 暂停按钮、各站点的左侧导航都点不到（issue #96）。
+:host(.as-host-vertical.as-host-hide), .as-host-vertical.as-host-hide {
+  width: 0;
 }

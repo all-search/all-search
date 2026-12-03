@@ -40,6 +40,16 @@
 
 > 底部布局不需要给 body 加 `margin-bottom`：宿主本身在 `<body>` 之后占 30px，滚到最底时内容正好落在条上方（已实测）。
 
+> **宿主元素自己的盒子**（`layout.scss` 里的 `:host(.as-host-*)`）不能超出菜单条，否则就是一块**看不见但接着鼠标的挡板**：
+> - 横向布局：文档流里的占位块（30px），隐藏时高度 0
+> - 纵向布局：一块贴边的固定盒子（90px × 全屏高，`z-index: 99990`），居左 `left: 0`、居右 `right: 0`，隐藏时宽度 0
+> - 类名必须写在 `:host()` 里面（`:host(.as-host-vertical.as-host-hide)`）。Sass 嵌套写成 `&.as-host-hide` 会编译成 `:host(.as-host-vertical).as-host-hide`，永远匹配不上
+> - 居右必须写 `right: 0`：fixed 元素的偏移是 auto 时停在静态位置（`<body>` 之前，也就是页面左上角）
+>
+> issue #96 就是这两条同时出的问题：v2.0.0 起居左 / 居右的用户在每个页面最左边都有 90px 点不到（站点左侧导航、YouTube 的播放 / 暂停按钮），默认的居顶布局不受影响。`tests/layout-scss.spec.ts` 拦选择器写法，e2e 里的 `measureHostBox` 在真实浏览器里量有没有挡板（插件端宿主被 WXT 的 `all: initial` 重置收成 0×0，所以只有用户脚本端量得出）。
+
+> **以宿主为包含块的绝对定位元素**（划词工具栏 `.bar-container`）不能直接拿文档坐标当 `left / top`：用户脚本里宿主是定位元素，居顶在文档开头、居底在文档末尾、居左 / 居右是贴边的固定盒子（隐藏后宽度 0、贴在最边上）；插件端宿主是 static，包含块才是文档原点。要用 `selection-bar.vue` 里的 `positioningBase()` 换算。以前只在居顶布局下测，居底时划词工具栏一直在视口外面、纵向布局滚动后偏下，都没发现；e2e 的 userscript 场景现在四种情况都量。
+
 ## 样式分层
 
 | 文件 | 注入位置 | 内容 |
@@ -83,7 +93,7 @@ key 前缀由 `util/common.ts` 的 `getName()` 生成：`__allSearch__${name}`�
 
 ## 工具函数（`util/`）
 
-`common`（`getName`/`parseJson`/`isMobile`）、`dom`、`mount`、`layoutService`、`storage/`、`openUrl`（统一的 `same`/`new` 打开方式）、`initStyle`（`syncHostLayout`/`addCustomStyle`）、`addSpecialStyle`（fixed 元素避让：命中测试采样，仅在没有静态规则的站点启用）、`injectStyle`、`getKeyword`、`fullScreen`、`clipboard`、`onClickOutside`、`tap`、`routerChange`、`addScript`、`toolbar`（配置页默认工具栏项）、`store`、`debounce`、`raf`、`useTimeout`、`useScroll`、`parseUrl`、`favicon`（图标候选顺序 / 首字母色块 / 32×32 压缩 / 缓存裁剪）、`categoryIcon`（分类图标取哪个站点）、`menuTargets`（分类点击要打开哪些站点）
+`common`（`getName`/`parseJson`/`isMobile`）、`dom`、`mount`、`layoutService`、`storage/`、`openUrl`（统一的 `same`/`new` 打开方式）、`initStyle`（`syncHostLayout`/`addCustomStyle`）、`addSpecialStyle`（fixed 元素避让：命中测试采样，仅在没有静态规则的站点启用）、`injectStyle`、`getKeyword`、`fullScreen`、`clipboard`、`onClickOutside`、`tap`、`routerChange`、`addScript`、`toolbar`（配置页默认工具栏项）、`store`、`debounce`、`raf`、`useTimeout`、`useScroll`、`parseUrl`、`favicon`（图标候选顺序 / 首字母色块 / 32×32 压缩 / 缓存裁剪）、`categoryIcon`（分类图标取哪个站点）、`menuTargets`（分类点击要打开哪些站点）、`toolbarPosition`（划词工具栏放哪：选区上方 → 下方 → 同一行右侧 → 左侧，逐个探测底下有没有可点击的元素）
 
 ## 固定元素避让（两套机制，互斥）
 
@@ -100,16 +110,21 @@ key 前缀由 `util/common.ts` 的 `getName()` 生成：`__allSearch__${name}`�
 
 ## 测试
 
-`tests/`（vitest + jsdom，`pnpm test`，共 21 个用例）：
+`tests/`（vitest + jsdom，`pnpm test`，共 81 个用例）：
 
 - `smoke.spec.ts`：`LayoutService` 四向类名与挂载位置、`WebBridgeAdapter` 超时降级
 - `hooks.spec.ts`：`useConfig` / `useSites` / `useToolbar` / `useSwitchShow` / `useAutoHide`
 - `component.spec.ts`：`layout-manager.vue` 的 show/hide 与方向类名
 - `keyword.spec.ts`：关键词提取（地址栏参数、输入框选中、编码）
+- `layout-scss.spec.ts`：`layout.scss` 编译出来的选择器——没有把类名写在 `:host()` 外面的，纵向布局隐藏时宿主收成 0 宽、居左 / 居右贴边
+- `toolbar-position.spec.ts`：划词工具栏的位置取舍（四个候选位置的顺序、放不下时怎么办）和探测（按钮 / 链接 / `cursor: pointer` / 视频 / 菜单条都算挡住，工具栏自己上次停留的位置不算）
+- `selection-bar.spec.ts`：划词工具栏上方是按钮时换到下方、定位基准（宿主在文档末尾 / 贴边的固定盒子 / 不是定位元素）、一直留到在别处按下鼠标
 
 ## 约定
 
 - 新增文件一律 `.ts` / `<script setup lang="ts">`
 - 新增组件不要直接操作宿主页面样式，统一走 `as-host-*` + `global.scss`
 - 改共享代码后，用户脚本与插件**两端都要验证**（`pnpm build:script` + `pnpm build:plugin`）
+- 划词工具栏（`selection-bar.vue`）在**所有站点**都渲染，包括 disabled 的：它会盖住一块页面，所以放之前要先确认那一块底下没有可点击的东西（实测：选一下 YouTube 的标题，工具栏会正好盖住播放 / 暂停按钮，在那儿按下鼠标点到的是工具栏）。探测发生在工具栏已经按上一次的位置显示出来之后，所以它自己不算「挡住」。别改回「固定放选区上方」
+- 工具栏一直留到用户在别处按下鼠标，这是有意保留的原有行为。2026-12-03 试过「鼠标离开选区附近就收起」：没有人要求过，而且「选完文字先把鼠标移开、稍后再回来点工具栏」的用法会失效，已经还原，别再加回去
 - `version-alert.vue` 在 `isPlugin` 时跳过渲染（扩展自带设置页，不需要桥接）
