@@ -80,6 +80,25 @@ function scrollLeft() {
   return document.documentElement.scrollLeft || document.body.scrollLeft
 }
 
+/**
+ * 工具栏 left / top 的起点（视口坐标）。
+ *
+ * .bar-container 是 position: absolute，包含块是最近的定位祖先。用户脚本里宿主就是包含块，
+ * 而它不一定在文档开头：居底时在文档末尾，居左 / 居右时是贴边的固定盒子（隐藏后宽度 0，贴在最边上）。
+ * 插件端宿主被 WXT 重置成 static，包含块是初始包含块，也就是文档原点。
+ *
+ * 以前直接拿文档坐标当 left / top，只有宿主恰好在文档左上角时才碰巧对：居底时工具栏在文档末尾之外，
+ * 纵向布局滚动后偏下 scrollTop，居右时跑出屏幕右边。
+ */
+function positioningBase(): { left: number; top: number } {
+  const root = getAsRoot()
+  if (root && window.getComputedStyle(root).position !== 'static') {
+    const rect = root.getBoundingClientRect()
+    return { left: rect.left, top: rect.top }
+  }
+  return { left: -scrollLeft(), top: -scrollTop() }
+}
+
 let selectStart = false
 let lastRect: DOMRect | null = null
 
@@ -96,10 +115,11 @@ function changeVisible(val: boolean) {
     const toolbarClientRect = toolbarEleValue.getBoundingClientRect()
     const height = toolbarClientRect.bottom - toolbarClientRect.top
     if (lastRect) {
-      const { x, right, left, top } = lastRect
+      const { right, left, top } = lastRect
       // 取整：半像素定位会让工具栏整体发虚
-      styleObj.top = Math.round(scrollTop() + top - height)
-      styleObj.left = Math.round(scrollLeft() + x + ((right - left) / 2) - (toolbarClientRect.width / 2))
+      const base = positioningBase()
+      styleObj.top = Math.round(top - height - base.top)
+      styleObj.left = Math.round(left + ((right - left) / 2) - (toolbarClientRect.width / 2) - base.left)
     }
   })
 }

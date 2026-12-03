@@ -40,6 +40,16 @@
 
 > 底部布局不需要给 body 加 `margin-bottom`：宿主本身在 `<body>` 之后占 30px，滚到最底时内容正好落在条上方（已实测）。
 
+> **宿主元素自己的盒子**（`layout.scss` 里的 `:host(.as-host-*)`）不能超出菜单条，否则就是一块**看不见但接着鼠标的挡板**：
+> - 横向布局：文档流里的占位块（30px），隐藏时高度 0
+> - 纵向布局：一块贴边的固定盒子（90px × 全屏高，`z-index: 99990`），居左 `left: 0`、居右 `right: 0`，隐藏时宽度 0
+> - 类名必须写在 `:host()` 里面（`:host(.as-host-vertical.as-host-hide)`）。Sass 嵌套写成 `&.as-host-hide` 会编译成 `:host(.as-host-vertical).as-host-hide`，永远匹配不上
+> - 居右必须写 `right: 0`：fixed 元素的偏移是 auto 时停在静态位置（`<body>` 之前，也就是页面左上角）
+>
+> issue #96 就是这两条同时出的问题：v2.0.0 起居左 / 居右的用户在每个页面最左边都有 90px 点不到（站点左侧导航、YouTube 的播放 / 暂停按钮），默认的居顶布局不受影响。`tests/layout-scss.spec.ts` 拦选择器写法，e2e 里的 `measureHostBox` 在真实浏览器里量有没有挡板（插件端宿主被 WXT 的 `all: initial` 重置收成 0×0，所以只有用户脚本端量得出）。
+
+> **以宿主为包含块的绝对定位元素**（划词工具栏 `.bar-container`）不能直接拿文档坐标当 `left / top`：用户脚本里宿主是定位元素，居顶在文档开头、居底在文档末尾、居左 / 居右是贴边的固定盒子（隐藏后宽度 0、贴在最边上）；插件端宿主是 static，包含块才是文档原点。要用 `selection-bar.vue` 里的 `positioningBase()` 换算。以前只在居顶布局下测，居底时划词工具栏一直在视口外面、纵向布局滚动后偏下，都没发现；e2e 的 userscript 场景现在四种情况都量。
+
 ## 样式分层
 
 | 文件 | 注入位置 | 内容 |
@@ -100,12 +110,14 @@ key 前缀由 `util/common.ts` 的 `getName()` 生成：`__allSearch__${name}`�
 
 ## 测试
 
-`tests/`（vitest + jsdom，`pnpm test`，共 21 个用例）：
+`tests/`（vitest + jsdom，`pnpm test`，共 60 个用例）：
 
 - `smoke.spec.ts`：`LayoutService` 四向类名与挂载位置、`WebBridgeAdapter` 超时降级
 - `hooks.spec.ts`：`useConfig` / `useSites` / `useToolbar` / `useSwitchShow` / `useAutoHide`
 - `component.spec.ts`：`layout-manager.vue` 的 show/hide 与方向类名
 - `keyword.spec.ts`：关键词提取（地址栏参数、输入框选中、编码）
+- `layout-scss.spec.ts`：`layout.scss` 编译出来的选择器——没有把类名写在 `:host()` 外面的，纵向布局隐藏时宿主收成 0 宽、居左 / 居右贴边
+- `selection-bar.spec.ts`：划词工具栏的定位基准（宿主在文档末尾 / 贴边的固定盒子 / 不是定位元素）
 
 ## 约定
 
